@@ -252,8 +252,9 @@ fun RootScreen(
                         )
                     }
                     Switch(
-                        checked = autoRoot,
+                        checked = false,
                         onCheckedChange = onAutoToggle,
+                        enabled = false,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = OnAccent,
                             checkedTrackColor = Accent,

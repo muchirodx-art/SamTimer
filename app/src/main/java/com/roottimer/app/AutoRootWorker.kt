@@ -80,114 +80,14 @@ class ShizukuWaitWorker(ctx: Context, params: WorkerParameters) :
 class AutoRootWorker(ctx: Context, params: WorkerParameters) :
     Worker(ctx, params) {
 
-    private fun disableAutoRoot() {
+    override fun doWork(): Result {
         applicationContext.getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(Prefs.AUTO_ROOT, false).apply()
-    }
-
-    private fun fail(title: String, text: String): Result {
-        AutoRootNotif.post(applicationContext, 1, title, text)
-        disableAutoRoot()
-        return Result.failure()
-    }
-
-    override fun doWork(): Result {
-        if (modulesHasKsu()) {
-            AutoRootNotif.post(
-                applicationContext, 1,
-                applicationContext.getString(R.string.notif_already),
-                applicationContext.getString(R.string.notif_already_text)
-            )
-            return Result.success()
-        }
-        if (Shizuku.getVersion() < 11 ||
-            Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED
-        ) {
-            return fail(
-                applicationContext.getString(R.string.notif_fail),
-                applicationContext.getString(R.string.notif_no_perm)
-            )
-        }
-
-        val latch = CountDownLatch(1)
-        var outcome: Pair<Int, Boolean>? = null
-
-        val args = Shizuku.UserServiceArgs(
-            ComponentName(applicationContext.packageName, RootService::class.java.name)
-        )
-            .daemon(false)
-            .processNameSuffix("roottimer")
-            .debuggable(false)
-            .version(2)
-
-        val conn = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                if (binder?.pingBinder() != true) return
-                val service = IRootService.Stub.asInterface(binder)
-                val cb = object : IRootCallback.Stub() {
-                    override fun onLog(line: String) {
-                        if (line.contains("KSU control verified") ||
-                            line.contains("PARKED_AFTER_SUCCESS") ||
-                            line.contains("[ksu]")
-                        ) {
-                            AutoRootNotif.post(
-                                applicationContext, 1,
-                                applicationContext.getString(R.string.notif_auto_started),
-                                line, ongoing = true
-                            )
-                        }
-                    }
-
-                    override fun onComplete(exitCode: Int, ksuLoaded: Boolean) {
-                        outcome = exitCode to ksuLoaded
-                        latch.countDown()
-                    }
-                }
-                runCatching { service.runExploit(cb) }
-                    .onFailure {
-                        outcome = -1 to false
-                        latch.countDown()
-                    }
-            }
-
-            override fun onServiceDisconnected(name: ComponentName?) {}
-        }
-
         AutoRootNotif.post(
             applicationContext, 1,
-            applicationContext.getString(R.string.notif_auto_started),
-            applicationContext.getString(R.string.notif_binding), ongoing = true
+            applicationContext.getString(R.string.notif_skip),
+            "Automatic root is disabled in this manual-only build"
         )
-        runCatching { Shizuku.bindUserService(args, conn) }
-            .onFailure {
-                return fail(
-                applicationContext.getString(R.string.notif_fail),
-                applicationContext.getString(R.string.notif_bind_fail_fmt, it.message ?: "?")
-            )
-            }
-
-        if (!latch.await(9, TimeUnit.MINUTES)) {
-            runCatching { Shizuku.unbindUserService(args, conn, true) }
-            return fail(
-                applicationContext.getString(R.string.notif_fail),
-                applicationContext.getString(R.string.notif_timeout)
-            )
-        }
-        runCatching { Shizuku.unbindUserService(args, conn, true) }
-
-        val (code, loaded) = outcome ?: (-1 to false)
-        return if (loaded) {
-            AutoRootNotif.post(
-                applicationContext, 1,
-                applicationContext.getString(R.string.notif_success),
-                applicationContext.getString(R.string.notif_success_text)
-            )
-            Result.success()
-        } else {
-            fail(
-                applicationContext.getString(R.string.notif_fail_exit_fmt, code),
-                applicationContext.getString(R.string.notif_disabled_hint)
-            )
-        }
+        return Result.failure()
     }
 }

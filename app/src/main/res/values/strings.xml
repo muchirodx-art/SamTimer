@@ -38,12 +38,12 @@
     <string name="status_error">Execution error</string>
 
     <!-- Auto-root -->
-    <string name="auto_title">Auto-root after reboot</string>
-    <string name="auto_desc">Waits for Shizuku on boot, then runs automatically · disables itself on failure</string>
+    <string name="auto_title">Auto-root disabled (manual-only)</string>
+    <string name="auto_desc">Disabled in this safety build. Root can only be started manually.</string>
 
     <!-- Safe boot: block KSU modules + boot script dirs (breach recovery) -->
-    <string name="safe_title">Safe boot (block modules)</string>
-    <string name="safe_desc">Next run disables every KSU module and parks service.d / post-fs-data.d — for a module that boot-loops the phone · turn off to restore on the run after</string>
+    <string name="safe_title">Safe Boot (tracked recovery)</string>
+    <string name="safe_desc">Next manual run disables only previously enabled modules and parks startup scripts. Original states are recorded; conflicts are never overwritten.</string>
 
     <!-- Post-boot settle hold -->
     <string name="status_settle_fmt">Waiting for the system to settle — %ds</string>

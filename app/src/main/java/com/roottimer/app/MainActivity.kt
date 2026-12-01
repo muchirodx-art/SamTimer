@@ -133,8 +133,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        autoRoot = getSharedPreferences(Prefs.NAME, MODE_PRIVATE)
-            .getBoolean(Prefs.AUTO_ROOT, false)
+        // This build is intentionally manual-only. Clear any stale preference
+        // from an older build so no boot worker can be scheduled.
+        autoRoot = false
+        getSharedPreferences(Prefs.NAME, MODE_PRIVATE).edit()
+            .putBoolean(Prefs.AUTO_ROOT, false).apply()
         safeMode = getSharedPreferences(Prefs.NAME, MODE_PRIVATE)
             .getBoolean(Prefs.SAFE_MODE, false)
         rootLabel = getString(R.string.root_checking)
@@ -172,14 +175,11 @@ class MainActivity : ComponentActivity() {
                     autoRoot = autoRoot,
                     logs = logs,
                     onRun = { showRunConfirm = true },
-                    onAutoToggle = { checked ->
-                        if (checked) showAutoConfirm = true
-                        else {
-                            autoRoot = false
-                            getSharedPreferences(Prefs.NAME, MODE_PRIVATE)
-                                .edit().putBoolean(Prefs.AUTO_ROOT, false).apply()
-                            appendLog(getString(R.string.log_auto_off))
-                        }
+                    onAutoToggle = { _ ->
+                        autoRoot = false
+                        getSharedPreferences(Prefs.NAME, MODE_PRIVATE)
+                            .edit().putBoolean(Prefs.AUTO_ROOT, false).apply()
+                        appendLog("manual-only build: automatic root is disabled")
                     },
                     safeMode = safeMode,
                     onSafeToggle = { checked ->
