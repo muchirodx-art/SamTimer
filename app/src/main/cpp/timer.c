@@ -1218,50 +1218,64 @@ static void write_ksu_script(void)
         /* The parent only frees the spray pool (the forged cred lives in
          * one of those pages) when this marker reads "done". */
         "echo pending > /data/local/tmp/samtimer/cleanup.ok\n"
-        /* Safe-mode toggle: read the app's SharedPreferences XML directly
-         * (DirtyFrag pattern) instead of a relay marker the app stages --
-         * one source of truth, nothing to stage or race, the state is live
-         * at stage time.  The pref is absent until the user first toggles
-         * the switch, so untouched installs get no side effects; value
-         * true blocks (disable flag in every module dir + parked script
-         * dirs), an existing-but-false pref restores.  A bad module or a
-         * service.d script boot-loops the device, so this runs first, in
-         * the forged root (init) context, even before the late-load -- if
-         * the load fails anyway the markers still land and the next boot
-         * is clean.  The kernelsu module dir itself is never disabled --
-         * the chain re-establishes root every boot via late-load and does
-         * not depend on the dir.  (CE prefs: readable once the user is
-         * unlocked, which the 3-minute settle window makes the norm.) */
+        /* Safe Boot: preserve pre-existing module states and use a durable
+         * ownership manifest.  Never remove a disable marker unless this run
+         * created it.  Script directories are moved only when the backup path
+         * is absent; restoration never merges or overwrites an existing dir.
+         * A conflict leaves the manifest/backup in place for manual recovery. */
         "PF=/data/user/0/com.roottimer.app/shared_prefs/roottimer_prefs.xml\n"
+        "STATE=/data/local/tmp/samtimer/safe-mode-state\n"
         "if [ -r \"$PF\" ] && grep -q 'safe_mode' \"$PF\" 2>/dev/null; then\n"
         "  if grep -q '<boolean name=\"safe_mode\" value=\"true\"' \"$PF\"; then\n"
-        "    if [ -d /data/adb/modules ]; then\n"
-        "      for d in /data/adb/modules/*/; do\n"
-        "        id=${d%/}; id=${id##*/}\n"
-        "        [ \"$id\" = kernelsu ] && continue\n"
-        "        touch \"${d}disable\"\n"
-        "        echo \"[safe] module disabled: $id\"\n"
-        "      done\n"
-        "    fi\n"
-        "    for s in post-fs-data.d service.d; do\n"
-        "      [ -d \"/data/adb/$s\" ] && mv \"/data/adb/$s\" \"/data/adb/$s.disabled-by-samtimer\" && echo \"[safe] $s parked\"\n"
-        "    done\n"
-        "    echo '[safe] modules + script dirs blocked'\n"
-        "  elif grep -q '<boolean name=\"safe_mode\"' \"$PF\"; then\n"
-        "    for d in /data/adb/modules/*/; do\n"
-        "      rm -f \"${d}disable\"\n"
-        "    done\n"
-        "    for s in post-fs-data.d service.d; do\n"
-        "      [ -d \"/data/adb/$s.disabled-by-samtimer\" ] || continue\n"
-        "      if [ -d \"/data/adb/$s\" ]; then\n"
-        "        cp -r \"/data/adb/$s.disabled-by-samtimer/.\" \"/data/adb/$s/\"\n"
-        "        rm -rf \"/data/adb/$s.disabled-by-samtimer\"\n"
-        "      else\n"
-        "        mv \"/data/adb/$s.disabled-by-samtimer\" \"/data/adb/$s\"\n"
+        "    if [ ! -e \"$STATE\" ]; then\n"
+        "      (umask 077; : > \"$STATE\") || echo '[safe] cannot create state manifest; no changes made'\n"
+        "      if [ -f \"$STATE\" ]; then\n"
+        "        if [ -d /data/adb/modules ]; then\n"
+        "          for d in /data/adb/modules/*/; do\n"
+        "            [ -d \"$d\" ] || continue\n"
+        "            id=${d%/}; id=${id##*/}\n"
+        "            case \"$id\" in ''|.|..|*[!A-Za-z0-9_.+-]*) echo '[safe] skipped unexpected module directory name'; continue;; esac\n"
+        "            [ \"$id\" = kernelsu ] && continue\n"
+        "            if [ ! -e \"${d}disable\" ]; then\n"
+        "              if (set -C; printf 'SamTimer Safe Boot v1\\n' > \"${d}disable\") 2>/dev/null; then\n"
+        "                printf 'M|%s\\n' \"$id\" >> \"$STATE\"\n"
+        "                echo \"[safe] disabled by SamTimer: $id\"\n"
+        "              fi\n"
+        "            else\n"
+        "              echo \"[safe] preserved pre-disabled module: $id\"\n"
+        "            fi\n"
+        "          done\n"
+        "        fi\n"
+        "        for s in post-fs-data.d service.d; do\n"
+        "          src=\"/data/adb/$s\"; backup=\"/data/adb/$s.disabled-by-samtimer\"\n"
+        "          if [ -d \"$src\" ] && [ ! -e \"$backup\" ]; then\n"
+        "            printf 'D|%s\\n' \"$s\" >> \"$STATE\"\n"
+        "            if mv \"$src\" \"$backup\"; then echo \"[safe] parked $s\"; else echo \"[safe] ERROR: could not park $s\"; fi\n"
+        "          elif [ -e \"$backup\" ]; then echo \"[safe] conflict: backup already exists for $s; left unchanged\"; fi\n"
+        "        done\n"
+        "        echo '[safe] Safe Boot applied; original states recorded'\n"
         "      fi\n"
-        "      echo \"[safe] $s restored\"\n"
-        "    done\n"
-        "    echo '[safe] modules + script dirs restored'\n"
+        "    else echo '[safe] existing state manifest found; preserving prior recovery state'\n"
+        "    fi\n"
+        "  elif grep -q '<boolean name=\"safe_mode\"' \"$PF\"; then\n"
+        "    if [ -f \"$STATE\" ]; then\n"
+        "      RESTORE_OK=1\n"
+        "      while IFS='|' read -r kind name; do\n"
+        "        [ -n \"$kind\" ] || continue\n"
+        "        case \"$kind\" in\n"
+        "          M) case \"$name\" in ''|.|..|*[!A-Za-z0-9_.+-]*) echo '[safe] invalid module id in manifest; keeping recovery state'; RESTORE_OK=0; continue;; esac\n"
+        "             marker=\"/data/adb/modules/$name/disable\"; if [ -f \"$marker\" ] && grep -qx 'SamTimer Safe Boot v1' \"$marker\"; then rm -f \"$marker\" || RESTORE_OK=0; else echo \"[safe] marker changed or missing for $name; left untouched\"; RESTORE_OK=0; fi ;;\n"
+        "          D) case \"$name\" in post-fs-data.d|service.d) src=\"/data/adb/$name\"; backup=\"/data/adb/$name.disabled-by-samtimer\";\n"
+        "               if [ -e \"$backup\" ] && [ ! -e \"$src\" ]; then mv \"$backup\" \"$src\" || RESTORE_OK=0;\n"
+        "               elif [ -e \"$backup\" ] && [ -e \"$src\" ]; then echo \"[safe] restore conflict for $name; both paths exist, left untouched\"; RESTORE_OK=0; fi ;;\n"
+        "             *) echo '[safe] invalid script-dir entry; keeping recovery state'; RESTORE_OK=0 ;; esac ;;\n"
+        "          *) echo '[safe] invalid manifest entry; keeping recovery state'; RESTORE_OK=0 ;;\n"
+        "        esac\n"
+        "      done < \"$STATE\"\n"
+        "      if [ \"$RESTORE_OK\" = 1 ]; then rm -f \"$STATE\" && echo '[safe] original tracked states restored';\n"
+        "      else echo '[safe] incomplete restore; manifest retained for recovery'; fi\n"
+        "    else echo '[safe] no SamTimer state manifest; no module markers removed'\n"
+        "    fi\n"
         "  fi\n"
         "fi\n"
         "KSUD=/data/local/tmp/samtimer/ksud\n"
